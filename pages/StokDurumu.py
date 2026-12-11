@@ -1,11 +1,11 @@
-# pages/3_Stok_Durumu.py - Ekran 3: Mevcut stok durumu (yalnizca Yonetici)
+# pages/StokDurumu.py - Ekran 3: Mevcut stok durumu (yalnizca Yonetici)
 import html
 from io import BytesIO
 
 import pandas as pd
 import streamlit as st
 
-from db import get_connection, giris_gerekli
+from db import giris_gerekli, tablo
 
 st.set_page_config(page_title="Martaş İkmal KDS", page_icon="📦", layout="wide")
 giris_gerekli(("Yonetici",))
@@ -49,12 +49,9 @@ KOLONLAR = ["UrunKodu", "UrunAdi", "Mezanin", "B2B", "Günlük hız",
             "Min. stok", "Hedef stok", "İkmal?"]
 
 
-@st.cache_data(ttl=30)
 def veri_getir() -> pd.DataFrame:
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(SORGU)
-            df = pd.DataFrame(cur.fetchall(), columns=KOLONLAR)
+    df = tablo(SORGU)
+    df.columns = KOLONLAR
     df["Günlük hız"] = df["Günlük hız"].astype(float)
     df.insert(5, "Aylık hız", df["Günlük hız"] * 30)
     return df

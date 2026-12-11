@@ -1,4 +1,3 @@
-
 /* =====================================================================
    Martaş Otomotiv – Depo İçi Dinamik Min-Max İkmal Karar Destek Sistemi
    EK-C: Veritabanı Rolleri ve Yetkilendirme (IKM-FOG-4.1)
@@ -8,12 +7,13 @@
    Çalıştırma sırası (önemli):
      1) grp_A_9_PostgreSQL_Tasarim.sql
      2) grp_A_9_PostgreSQL_Roller.sql (bu dosya)
-     3) grp_A_9_PostgreSQL_Roller_Test.sql (isteğe bağlı)
+     3) Ikmalonerisiekle.sql (sp_IkmalOnerisiUret ve yetkisi)
+     4) grp_A_9_PostgreSQL_Roller_Test.sql (isteğe bağlı)
 
    Not:
      Tasarim.sql prosedürleri silip yeniden oluşturduğu için
      yetkiler kaybolur. Tasarim.sql her çalıştırıldığında bu dosya
-     da yeniden çalıştırılmalıdır.
+     ve Ikmalonerisiekle.sql de yeniden çalıştırılmalıdır.
 
    Bu dosya tekrar çalıştırılabilir.
    ===================================================================== */
@@ -161,6 +161,11 @@ GRANT INSERT, UPDATE
 ON Parametre, UrunKodEsleme
 TO rol_yonetici;
 
+/* Ürüne özel parametreyi silme ("Sil" butonu) */
+GRANT DELETE
+ON Parametre
+TO rol_yonetici;
+
 GRANT INSERT
 ON ImportBatch, Stg_Urun, Stg_Stok, Stg_Satis
 TO rol_yonetici;
@@ -177,6 +182,12 @@ ON PROCEDURE sp_EmirKararVer(INT, INT, BOOLEAN)
 TO rol_yonetici;
 
 
+/* Alarm kapatma: yalnızca Kapandi sütunu güncellenebilir */
+GRANT UPDATE (Kapandi)
+ON StokAlarm
+TO rol_yonetici;
+
+
 /* ================================================================
    5. DEPO PERSONELİ ROLÜ (rol_depo_personeli)
    ================================================================ */
@@ -189,6 +200,12 @@ TO rol_depo_personeli;
 
 
 -- 5.2 Transfer işlemi
+
+/* Transfer ekranı onaylayan kişinin adını gösterir:
+   yalnızca bu iki sütun okunabilir (şifre özeti okunamaz). */
+GRANT SELECT (KullaniciID, AdSoyad)
+ON Kullanici
+TO rol_depo_personeli;
 
 GRANT EXECUTE
 ON PROCEDURE sp_TransferYap(INT, INT)

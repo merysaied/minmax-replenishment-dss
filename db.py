@@ -5,6 +5,7 @@ import hashlib
 import secrets
 import hmac
 
+import pandas as pd
 import psycopg
 import streamlit as st
 
@@ -536,3 +537,37 @@ def ids_for_import(source_code, user_id=None):
         kayit["user_id"],
         kayit["source_id"]
     )
+
+
+# =====================================================
+# 10. ORTAK TABLO OKUMA
+# =====================================================
+
+@st.cache_data(ttl=10)
+def _tablo_onbellekli(sql, rol, kullanici_id):
+    """Önbellek anahtarı: sql + rol + kullanıcı. rol ve kullanici_id
+    kullanılmaz, yalnızca farklı kullanıcıların önbelleğini ayırır."""
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            adlar = [d.name for d in cur.description]
+            satirlar = [list(r.values()) for r in cur.fetchall()]
+
+    return pd.DataFrame(satirlar, columns=adlar)
+
+
+def tablo(sql):
+    """Sorgu sonucunu DataFrame olarak döndürür (kullanıcıya özel önbellek)."""
+
+    kullanici = st.session_state.get("kullanici") or {}
+
+    return _tablo_onbellekli(
+        sql,
+        kullanici.get("rol"),
+        kullanici.get("id"),
+    )
+
+
+# Sayfalardaki tablo.clear() çağrıları çalışmaya devam etsin.
+tablo.clear = _tablo_onbellekli.clear

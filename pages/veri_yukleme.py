@@ -5,8 +5,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from db import get_conn, rows, ids_for_import
-from ui import sidebar_goster
+from db import get_conn, rows, ids_for_import, giris_gerekli
 
 
 # --------------------------------------------------
@@ -123,17 +122,7 @@ div[data-testid="stFileUploaderDropzone"] {
 # Login and permissions
 # --------------------------------------------------
 
-kullanici = st.session_state.get("kullanici")
-
-if not kullanici:
-    st.warning("Devam etmek için giriş yapmalısınız.")
-    st.stop()
-
-if kullanici.get("rol") != "Yonetici":
-    st.error("Bu sayfaya erişim yetkiniz bulunmamaktadır.")
-    st.stop()
-
-sidebar_goster(kullanici)
+kullanici = giris_gerekli(("Yonetici",))  # yan menüyü de gösterir
 
 
 def user_display_name(user):

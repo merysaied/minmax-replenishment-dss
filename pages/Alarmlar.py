@@ -1,10 +1,10 @@
-# pages/7_Alarmlar.py - Ekran 7: Kritik Stok Alarmlari (yalnizca Yonetici)
+# pages/Alarmlar.py - Ekran 7: Kritik Stok Alarmlari (yalnizca Yonetici)
 import io
 
 import pandas as pd
 import streamlit as st
 
-from db import get_connection, giris_gerekli
+from db import get_connection, giris_gerekli, tablo
 
 st.set_page_config(page_title="Kritik Stok Alarmları | Martaş Otomotiv", page_icon="⚠️", layout="wide")
 
@@ -39,16 +39,6 @@ KOLONLAR = {"alarmid": "AlarmID", "urunkodu": "UrunKodu", "mesaj": "Mesaj",
             "alarmtarihi": "AlarmTarihi", "kapandi": "Kapandi"}
 
 
-@st.cache_data(ttl=10)
-def veri_getir() -> pd.DataFrame:
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(SORGU)
-            satirlar = cur.fetchall()
-            adlar = [d.name.lower() for d in cur.description]
-    return pd.DataFrame(satirlar, columns=adlar).rename(columns=KOLONLAR)
-
-
 def alarmlari_kapat(idler: list[int]):
     """Alarm silinmez; Kapandi = TRUE yapilir, kayit gecmiste kalir."""
     try:
@@ -57,7 +47,7 @@ def alarmlari_kapat(idler: list[int]):
     except Exception as hata:
         st.error("İşlem yapılamadı: " + str(hata).splitlines()[0])
         return
-    veri_getir.clear()
+    tablo.clear()
     st.toast(f"{len(idler)} alarm kapatıldı.")
     st.rerun()
 
@@ -68,7 +58,7 @@ st.markdown('<p class="sayfa-baslik">Kritik Stok Alarmları</p>'
             'ürünler. Aynı ürün için ikinci açık alarm oluşturulmaz.</p>', unsafe_allow_html=True)
 
 try:
-    df = veri_getir()
+    df = tablo(SORGU).rename(columns=KOLONLAR)
 except Exception as hata:
     st.error("Veritabanına bağlanılamadı veya StokAlarm okunamadı.")
     st.caption(str(hata))
@@ -85,7 +75,7 @@ liste["Durum"] = liste["Kapandi"].map(lambda k: "Kapandı" if k else "Açık")
 
 with sag:
     cikti = io.BytesIO()
-    liste.drop(columns=["Kapandi"]).to_excel(cikti, index=False, sheet_name="Alarmlar")  # openpyxl gerekir
+    liste.drop(columns=["Kapandi"]).to_excel(cikti, index=False, sheet_name="Alarmlar")
     st.download_button("⬇ Excel'e aktar", data=cikti.getvalue(), file_name="kritik_stok_alarmlari.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        use_container_width=True)
@@ -95,13 +85,13 @@ if liste.empty:
     st.stop()
 
 # ---------- Tablo ----------
-tablo = liste[["AlarmID", "UrunKodu", "Mesaj", "AlarmTarihi", "Durum"]].copy()
-tablo["AlarmTarihi"] = pd.to_datetime(tablo["AlarmTarihi"]).dt.strftime("%d.%m.%Y %H:%M")
-tablo.insert(0, "Seç", False)
+gorunum = liste[["AlarmID", "UrunKodu", "Mesaj", "AlarmTarihi", "Durum"]].copy()
+gorunum["AlarmTarihi"] = pd.to_datetime(gorunum["AlarmTarihi"]).dt.strftime("%d.%m.%Y %H:%M")
+gorunum.insert(0, "Seç", False)
 
 duzenlenen = st.data_editor(
-    tablo, hide_index=True, use_container_width=True, key="alarm_tablo",
-    disabled=[c for c in tablo.columns if c != "Seç"],
+    gorunum, hide_index=True, use_container_width=True, key="alarm_tablo",
+    disabled=[c for c in gorunum.columns if c != "Seç"],
     column_config={"Seç": st.column_config.CheckboxColumn("", width="small")},
 )
 

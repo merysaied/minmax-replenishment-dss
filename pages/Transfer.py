@@ -1,11 +1,10 @@
-
 # pages/Transfer.py - Ekran 6: Yalnızca DepoPersoneli transfer işlemi yapabilir
 import html
 
 import pandas as pd
 import streamlit as st
 
-from db import get_connection, giris_gerekli
+from db import get_connection, giris_gerekli, tablo
 
 st.set_page_config(page_title="Transfer Görevlerim | Martaş Otomotiv", page_icon="🚚", layout="wide")
 
@@ -57,27 +56,15 @@ KOLONLAR = {
 }
 
 
-@st.cache_data(ttl=10)
-def veri_getir() -> pd.DataFrame:
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(SORGU)
-            satirlar = cur.fetchall()
-            adlar = [d.name.lower() for d in cur.description]
-
-    return pd.DataFrame(satirlar, columns=adlar).rename(columns=KOLONLAR)
-
-
 def mesaj_ekle(tur: str, metin: str):
     st.session_state.setdefault("tr_mesajlar", []).append((tur, metin))
 
 
 def transferi_tamamla(emir_id: int, urun_kodu: str, miktar: int):
-    """sp_TransferYap(EmirID, PersonelID): tek transaction; hata olursa ROLLBACK, emir 'Onaylandi' kalir."""
+    """sp_TransferYap tek transaction; hata olursa ROLLBACK, emir 'Onaylandi' kalir."""
     try:
         with get_connection() as conn:
             conn.execute("CALL sp_TransferYap(%s, %s)", (emir_id, kullanici["id"]))
-
     except Exception as hata:
         ilk = str(hata).splitlines()[0]
         mesaj_ekle(
@@ -85,7 +72,6 @@ def transferi_tamamla(emir_id: int, urun_kodu: str, miktar: int):
             f"Emir #{emir_id} geri alındı (ROLLBACK): {ilk}. "
             f"Stokta değişiklik yapılmadı; emir 'Onaylandi' olarak kalır."
         )
-
     else:
         mesaj_ekle(
             "ok",
@@ -93,7 +79,7 @@ def transferi_tamamla(emir_id: int, urun_kodu: str, miktar: int):
             f"Stok ve hareket kaydı güncellendi."
         )
 
-    veri_getir.clear()
+    tablo.clear()
     st.rerun()
 
 
@@ -105,46 +91,33 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-
 # ---------- Mesajlar (bir kez gösterilir) ----------
 for tur, metin in st.session_state.pop("tr_mesajlar", []):
     (st.success if tur == "ok" else st.error)(metin)
 
-
 # ---------- Veri ----------
 try:
-    df = veri_getir()
-
+    df = tablo(SORGU).rename(columns=KOLONLAR)
 except Exception as hata:
     st.error("Veritabanına bağlanılamadı veya IkmalEmri okunamadı.")
     st.caption(str(hata))
     st.stop()
 
-
 if df.empty:
     st.info("Bekleyen transfer görevi yok.")
-
 else:
     for _, r in df.iterrows():
-
         tarih = (
             f'{r["Onay Tarihi"]:%d.%m.%Y %H:%M}'
-            if pd.notna(r["Onay Tarihi"])
-            else "-"
+            if pd.notna(r["Onay Tarihi"]) else "-"
         )
-
         onaylayan = (
             html.escape(str(r["Onaylayan"]))
-            if pd.notna(r["Onaylayan"])
-            else "-"
+            if pd.notna(r["Onaylayan"]) else "-"
         )
 
         with st.container(border=True):
-
-            sol, orta, sag = st.columns(
-                [4, 1.3, 1.7],
-                vertical_alignment="center"
-            )
+            sol, orta, sag = st.columns([4, 1.3, 1.7], vertical_alignment="center")
 
             with sol:
                 st.markdown(
@@ -163,18 +136,11 @@ else:
                 )
 
             with sag:
-                if st.button(
-                    "Transferi Tamamla",
-                    key=f"tr_{r['Emir No']}",
-                    type="primary",
-                    use_container_width=True
-                ):
+                if st.button("Transferi Tamamla", key=f"tr_{r['Emir No']}",
+                             type="primary", use_container_width=True):
                     transferi_tamamla(
-                        int(r["Emir No"]),
-                        str(r["Ürün Kodu"]),
-                        int(r["Miktar"])
+                        int(r["Emir No"]), str(r["Ürün Kodu"]), int(r["Miktar"])
                     )
-
 
 st.markdown(
     '<p class="not">"Transferi Tamamla", tek bir transaction içinde '
