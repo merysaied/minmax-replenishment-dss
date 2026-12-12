@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from db import get_conn, rows, ids_for_import, giris_gerekli
+from email_notifications import importbatch_hata_bildir
 
 
 # --------------------------------------------------
@@ -114,6 +115,13 @@ div[data-testid="stFileUploaderDropzone"] {
     font-size: 0.85rem;
     margin-top: 4px;
 }
+/* Dosya yükleme kutusundaki İngilizce yazılar */
+[data-testid="stFileUploaderDropzone"] button [data-testid="stMarkdownContainer"] p { font-size: 0; }
+[data-testid="stFileUploaderDropzone"] button [data-testid="stMarkdownContainer"] p::after {
+    content: "Dosya seç"; font-size: 0.95rem; }
+[data-testid="stFileUploaderDropzoneInstructions"] span { font-size: 0; }
+[data-testid="stFileUploaderDropzoneInstructions"] span::after {
+    content: "En fazla 50 MB • XLSX, XLS, CSV"; font-size: 0.875rem; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -140,8 +148,8 @@ def user_display_name(user):
 st.title("Veri Yükleme")
 
 st.caption(
-    "Dış sistem export dosyası önce Staging tablosuna alınır, doğrulanır; "
-    "yalnızca geçerli satırlar ana tablolara aktarılır."
+    "Yüklenen dosya önce kontrol edilir; yalnızca hatasız satırlar sisteme aktarılır, "
+    "hatalı satırlar nedenleriyle birlikte listelenir."
 )
 
 
@@ -249,7 +257,7 @@ def validate_and_import(df, filename, source_code, data_kind):
     # ---------- Prepare raw rows ----------
     staged = []
 
-    for idx, (_, row) in enumerate(df.iterrows(), start=2):
+    for idx, (_, row) in enumerate(df.iterrows(), start=1):  # SatirNo = başlıktan sonraki veri satırı sırası (Rapor B.7)
 
         code = clean(row.get("UrunKodu"))
 
@@ -386,8 +394,28 @@ if run_clicked and uploaded:
         ).strftime("%d.%m.%Y %H:%M")
         st.session_state["last_counts"] = (total, valid, invalid)
 
+        # Hatalı satır varsa yöneticilere e-posta (Rapor 12.2); gönderilemezse yükleme etkilenmez
+        st.session_state["last_mail"] = None
+        if invalid > 0:
+            try:
+                with get_conn() as conn:
+                    st.session_state["last_mail"] = importbatch_hata_bildir(conn, batch_id, invalid)
+            except Exception as hata:
+                print("E-posta bildirimi hatası:", hata)
+                st.session_state["last_mail"] = "E-posta gönderilemedi."
+
     except Exception as e:
-        st.error(f"Yükleme başarısız: {e}")
+        # Başarısız yüklemede önceki yüklemenin sonuçları ekranda kalmasın
+        for anahtar in ("last_batch", "last_counts", "last_mail"):
+            st.session_state.pop(anahtar, None)
+        mesaj = str(e).splitlines()[0]
+        if mesaj.startswith("Eksik sütun"):
+            st.error(f"Dosya seçilen veri türüne ({kind_label}) uymuyor; "
+                     f"{mesaj.replace('Eksik sütun(lar)', 'eksik sütunlar')}. "
+                     "Veri türü ve kaynak sistem seçimini kontrol edin.")
+        else:
+            print("Veri yükleme hatası:", e)
+            st.error(f"Yükleme başarısız: {mesaj}")
 
 
 # --------------------------------------------------
@@ -405,10 +433,11 @@ if "last_batch" in st.session_state and "last_counts" in st.session_state:
     total, valid, invalid = st.session_state["last_counts"]
 
     # ---------- Success banner ----------
+    TUR_ADI = {"URUN": "Ürün", "STOK": "Stok", "SATIS": "Satış"}
     st.markdown(
         f"""
         <div class="ok-banner">
-            BatchID {batch} kaydedildi · {last_source} / {last_kind}
+            Yükleme #{batch} tamamlandı · {last_source} / {TUR_ADI.get(last_kind, last_kind)}
             · Yükleyen: {last_user} · {last_time}
         </div>
         """,
@@ -435,6 +464,9 @@ if "last_batch" in st.session_state and "last_counts" in st.session_state:
         f'<div class="val red">{invalid}</div></div>',
         unsafe_allow_html=True
     )
+
+    if invalid > 0 and st.session_state.get("last_mail"):
+        st.caption("E-posta bildirimi: " + st.session_state["last_mail"])
 
     st.write("")
 
@@ -471,11 +503,28 @@ if "last_batch" in st.session_state and "last_counts" in st.session_state:
     h1, h2 = st.columns([4, 1], vertical_alignment="center")
 
     with h1:
-        st.subheader("Hatalı satırlar")
+        st.subheader("Hatalı satırlar", anchor=False)
 
     if bad:
 
-        bad_df = pd.DataFrame(bad)
+        BASLIK = {"SatirNo": "Satır No", "UrunKodu": "Ürün Kodu", "DisUrunKodu": "Dış Ürün Kodu",
+                  "UrunAdi": "Ürün Adı", "MezaninStok": "Mezanin Stok", "B2BStok": "B2B Stok",
+                  "SatisTarihi": "Satış Tarihi", "HataMesaji": "Hata"}
+        bad_df = pd.DataFrame(bad).rename(columns=BASLIK)
+
+        # Geçerli tarihler 12.11.2026 biçiminde; geçersizler dosyadaki gibi kalsın
+        def tarih_goster(deger):
+            if deger is None or pd.isna(deger):
+                return deger
+            metin = str(deger).strip()
+            try:
+                return datetime.strptime(metin[:10], "%Y-%m-%d").strftime("%d.%m.%Y") \
+                    if len(metin) in (10, 19) and metin[10:] in ("", " 00:00:00") else metin
+            except ValueError:
+                return metin
+
+        if "Satış Tarihi" in bad_df.columns:
+            bad_df["Satış Tarihi"] = bad_df["Satış Tarihi"].map(tarih_goster)
 
         buff = io.BytesIO()
         bad_df.to_excel(buff, index=False)
@@ -484,7 +533,7 @@ if "last_batch" in st.session_state and "last_counts" in st.session_state:
             st.download_button(
                 "⬇ Excel'e aktar",
                 buff.getvalue(),
-                file_name=f"batch_{batch}_hatalar.xlsx",
+                file_name=f"yukleme_{batch}_hatalar.xlsx",
                 mime=(
                     "application/vnd.openxmlformats-officedocument."
                     "spreadsheetml.sheet"
@@ -492,7 +541,8 @@ if "last_batch" in st.session_state and "last_counts" in st.session_state:
                 use_container_width=True
             )
 
-        shown = bad_df.head(5)
+        # Boş hücreler ekranda "None" yerine "—" görünsün
+        shown = bad_df.head(5).astype(object).where(bad_df.head(5).notna(), "—")
 
         st.dataframe(
             shown,

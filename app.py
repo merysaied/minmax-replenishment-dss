@@ -71,14 +71,12 @@ kullanici = st.session_state.get("kullanici")
 if kullanici:
     sidebar_goster(kullanici)
     st.title(f"Hoş geldiniz, {kullanici['ad']}")
-    st.write(f"Rolünüz: **{kullanici['rol']}**")
+    rol_adi = {"Yonetici": "Yönetici", "DepoPersoneli": "Depo Personeli"}.get(kullanici["rol"], kullanici["rol"])
+    st.write(f"Rolünüz: **{rol_adi}**")
     if kullanici["rol"] == "DepoPersoneli":
-        st.info("Depo Personeli rolü yalnızca transfer ekranını görür (Ekran 6).")
+        st.info("Soldaki menüden transfer görevlerinize ulaşabilirsiniz.")
     else:
         st.info("Soldaki menüden ekranlara geçebilirsiniz.")
-    if st.button("Çıkış yap"):
-        st.session_state.pop("kullanici", None)
-        st.rerun()
     st.stop()
 
 # ---------- Giris ekrani: menu ve ust cubugu gizle ----------
@@ -145,8 +143,6 @@ with sag:
         '<div class="rol"><b>Depo Personeli</b><div>• Transfer Görevlerim</div>'
         "<small>Onay/red, veri yükleme ve parametre ekranları bu rolde gösterilmez.</small></div>"
         "</div>"
-        '<p class="not">Şifre, Kullanici.SifreHash ile doğrulanır; yalnızca Aktif = TRUE olan '
-        "kullanıcılar giriş yapabilir (IKM-İG-1.1). Menü, Kullanici.Rol değerine göre "
-        "oluşturulur (IKM-İG-1.2 .. 1.4).</p>",
+        '<p class="not">Giriş yaptığınızda yalnızca rolünüze ait ekranlar gösterilir.</p>',
         unsafe_allow_html=True,
     )

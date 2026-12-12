@@ -87,21 +87,27 @@ def uret():
                 "SELECT COALESCE(MAX(AlarmID), 0) AS son FROM StokAlarm"
             ).fetchone()["son"]
             conn.execute("CALL sp_IkmalOnerisiUret()")
+            yeni_alarm = conn.execute(
+                "SELECT COUNT(*) AS adet FROM StokAlarm WHERE AlarmID > %s", (son_id,)
+            ).fetchone()["adet"]
         tablo.clear()
         yeni = len(veri_getir()) - onceki
     except Exception as hata:
-        st.error("İkmal önerileri üretilemedi: " + str(hata).splitlines()[0])
+        print("Öneri üretim hatası:", hata)
+        st.error("İkmal önerileri üretilemedi. Lütfen tekrar deneyin.")
         return
 
-    try:
-        with get_connection() as conn:
-            eposta = alarm_bildir(conn, son_id)
-    except Exception as hata:
-        eposta = "E-posta gönderilemedi: " + str(hata).splitlines()[0]
+    mesaj = f"Öneri üretimi tamamlandı: {yeni} yeni öneri · {yeni_alarm} yeni alarm."
+    if yeni_alarm:
+        try:
+            with get_connection() as conn:
+                eposta = alarm_bildir(conn, son_id)
+        except Exception as hata:
+            print("Alarm e-postası hatası:", hata)
+            eposta = "E-posta gönderilemedi."
+        mesaj += f" {eposta}"
 
-    st.session_state["uret_mesaj"] = (
-        f"Öneri üretimi tamamlandı: {yeni} yeni öneri. {eposta}"
-    )
+    st.session_state["uret_mesaj"] = mesaj
     st.rerun()
 
 
@@ -114,6 +120,8 @@ def toplu_karar(idler: list[int], onay: bool):
         st.error("İşlem gerçekleştirilemedi: " + str(hata).splitlines()[0])
         return
     tablo.clear()
+    for emir_id in idler:
+        st.session_state.pop(f"sec_{emir_id}", None)
     islem = "onaylandı" if onay else "reddedildi"
     st.session_state["karar_mesaj"] = f"{len(idler)} emir başarıyla {islem}."
     st.rerun()
@@ -130,18 +138,19 @@ def sayfa_degistir(adim):
 try:
     df = veri_getir()
 except Exception as hata:
-    st.error("Veritabanına bağlanılamadı veya ikmal emirleri okunamadı.")
-    st.caption(str(hata))
+    print("İkmal emirleri okunamadı:", hata)
+    st.error("İkmal önerileri okunamadı. Veritabanı bağlantısını kontrol edin.")
     st.stop()
 
 # ---------- Başlık ----------
 baslik, buton = st.columns([4, 1.3])
 
 with baslik:
+    st.title("İkmal Önerileri", anchor=False)
     st.markdown(
-        '<p class="sayfa-baslik">İkmal Önerileri</p>'
-        '<p class="sayfa-alt">Önerilen miktar = MIN(HedefStok − Mezanin, B2B). '
-        'Değerler emrin oluşturulduğu andaki stok ve hızdır.</p>',
+        '<p class="sayfa-alt">Önerilen miktar, hedef stoğa ulaşmak için gereken miktardır; '
+        'B2B stoğu yetmezse mevcut B2B kadar önerilir ("kısmi"). '
+        'Değerler, emrin oluşturulduğu andaki stok ve hızdır.</p>',
         unsafe_allow_html=True
     )
 
@@ -170,6 +179,10 @@ liste = df[df["Durum"].isin(secimler)].copy() if secimler else df.iloc[0:0].copy
 if ara:
     liste = liste[liste["UrunKodu"].astype(str).str.contains(ara, case=False, regex=False, na=False)]
 
+if df.empty:
+    st.info("Henüz ikmal önerisi yok. Sağ üstteki 'İkmal Önerilerini Üret' ile oluşturun.")
+    st.stop()
+
 if liste.empty:
     st.info("Seçilen filtrelere uygun ikmal emri bulunamadı.")
     st.stop()
@@ -184,9 +197,9 @@ gosterilen = liste.iloc[sayfa * PAGE:(sayfa + 1) * PAGE]
 GENISLIK = [0.4, 0.8, 2.4, 1, 0.8, 1.2, 1, 1.5, 1.3]
 
 with st.container(border=True):
-    basliklar = ["", "EmirID", "UrunKodu", "Mezanin", "B2B",
+    basliklar = ["", "Emir No", "Ürün Kodu", "Mezanin", "B2B",
                  "Günlük hız", "İhtiyaç", "Önerilen", "Durum"]
-    sag_kolon = {"EmirID", "Mezanin", "B2B", "Günlük hız", "İhtiyaç", "Önerilen"}
+    sag_kolon = {"Emir No", "Mezanin", "B2B", "Günlük hız", "İhtiyaç", "Önerilen"}
 
     for kol, b in zip(st.columns(GENISLIK), basliklar):
         sinif = "th sag" if b in sag_kolon else "th"
@@ -199,8 +212,8 @@ with st.container(border=True):
         emir_id = int(r["EmirID"])
         bekliyor = r["Durum"] == "Bekliyor"
 
-        if c[0].checkbox("sec", key=f"sec_{emir_id}", label_visibility="collapsed",
-                         disabled=not bekliyor) and bekliyor:
+        # Yalnızca bekleyen emirler seçilebilir; diğerlerinde kutucuk gösterilmez
+        if bekliyor and c[0].checkbox("sec", key=f"sec_{emir_id}", label_visibility="collapsed"):
             secili.append(emir_id)
 
         kismi = '<span class="kismi">kısmi</span>' if r["Önerilen"] < r["İhtiyaç"] else ""

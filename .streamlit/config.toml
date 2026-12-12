@@ -1,0 +1,13 @@
+[theme]
+base = "light"
+primaryColor = "#7A1E2C"
+
+[client]
+toolbarMode = "minimal"
+showSidebarNavigation = false
+
+[server]
+maxUploadSize = 50
+
+[browser]
+gatherUsageStats = false

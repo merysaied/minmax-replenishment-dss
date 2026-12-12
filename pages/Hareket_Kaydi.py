@@ -1,6 +1,7 @@
 # pages/Hareket_Kaydi.py - Ekran 8: Hareket ve Denetim (yalnizca Yonetici, salt-okunur)
 import io
 import json
+import re
 
 import pandas as pd
 import streamlit as st
@@ -45,7 +46,7 @@ SORGU_HAREKET = """
 SORGU_DENETIM = """
     SELECT
         d.Tarih, d.TabloAdi, d.IslemTipi AS Islem, d.KayitID,
-        d.EskiDeger::text AS EskiDeger, d.YeniDeger::text AS YeniDeger
+        d.EskiDeger::text AS EskiDeger, d.YeniDeger::text AS YeniDeger, d.Kullanici
     FROM DenetimLog d
     ORDER BY d.Tarih DESC, d.LogID DESC
     LIMIT 5000
@@ -62,6 +63,45 @@ def json_nesnesi(metin):
         return metin
 
 
+# ---------- Görüntüleme yardımcıları (veritabanına dokunmaz) ----------
+TIP_ADI = {"ACILIS_GUNCELLEME": "Stok güncelleme", "IC_IKMAL_TRANSFER": "İç ikmal transferi",
+           "MANUEL_DUZELTME": "Manuel düzeltme"}
+ALAN_ADI = {"DIS_KAYNAK": "Dış kaynak", "MEZANIN": "Mezanin", "B2B": "B2B"}
+TABLO_ADI = {"IkmalEmri": "İkmal emri", "Stok": "Stok"}
+ISLEM_ADI = {"INSERT": "Oluşturma", "UPDATE": "Güncelleme", "DELETE": "Silme"}
+ALAN_ETIKET = {"Durum": "Durum", "OnerilenMiktar": "Önerilen", "MezaninStok": "Mezanin", "B2BStok": "B2B"}
+DURUM_ADI = {"Bekliyor": "Bekliyor", "Onaylandi": "Onaylandı", "Reddedildi": "Reddedildi",
+             "Tamamlandi": "Tamamlandı"}
+
+
+def kullanici_adi(deger, adlar):
+    """'KullaniciID=2' → kişinin adı; uygulama kullanıcısı yoksa sistem işlemi (ör. öneri üretimi)."""
+    if deger is None or pd.isna(deger):
+        return "—"
+    eslesme = re.fullmatch(r"KullaniciID=(\d+)", str(deger))
+    return adlar.get(int(eslesme.group(1)), str(deger)) if eslesme else "Sistem"
+
+
+def kayit_adi(tablo_adi, kayit, kodlar):
+    if kayit is None or pd.isna(kayit):
+        return "—"
+    if tablo_adi == "IkmalEmri":
+        return f"Emir #{kayit}"
+    eslesme = re.search(r"UrunID=(\d+)", str(kayit))
+    return kodlar.get(int(eslesme.group(1)), str(kayit)) if eslesme else str(kayit)
+
+
+def deger_metni(metin):
+    """{"Durum": "Bekliyor", "OnerilenMiktar": 25} → Durum: Bekliyor · Önerilen: 25"""
+    nesne = json_nesnesi(metin)
+    if nesne is None:
+        return "—"
+    if not isinstance(nesne, dict):
+        return str(nesne)
+    return " · ".join(f"{ALAN_ETIKET.get(k, k)}: {DURUM_ADI.get(v, v) if k == 'Durum' else v}"
+                      for k, v in nesne.items())
+
+
 def denetim_json(df):
     """Denetim kayıtlarını eski/yeni değerleri iç içe JSON olacak şekilde hazırlar."""
     kayitlar = []
@@ -72,6 +112,7 @@ def denetim_json(df):
             "tablo": r.tabloadi,
             "islem": r.islem,
             "kayit_id": None if pd.isna(r.kayitid) else str(r.kayitid),
+            "kullanici": r.kullanici_adi,
             "eski_deger": json_nesnesi(r.eskideger),
             "yeni_deger": json_nesnesi(r.yenideger),
         })
@@ -80,19 +121,30 @@ def denetim_json(df):
 
 
 # ---------- Başlık ----------
-st.markdown(
-    '<span class="rozet">🔒 Salt-okunur</span><p class="sayfa-baslik">Hareket ve Denetim</p>'
-    '<p class="sayfa-alt">Kayıtlar salt-okunurdur; düzenleme veya silme yapılamaz.</p>',
-    unsafe_allow_html=True,
-)
+st.markdown('<span class="rozet">🔒 Salt-okunur</span>', unsafe_allow_html=True)
+st.title("Hareket ve Denetim", anchor=False)
+st.markdown('<p class="sayfa-alt">Kayıtlar salt-okunurdur; düzenleme veya silme yapılamaz.</p>',
+            unsafe_allow_html=True)
 
 try:
     har = tablo(SORGU_HAREKET)
     den = tablo(SORGU_DENETIM)
 except Exception as hata:
-    st.error("Kayıtlar okunamadı. Tablo veya kolon adlarını kontrol edin.")
-    st.caption(str(hata).splitlines()[0])
+    print("Hareket/denetim kayıtları okunamadı:", hata)
+    st.error("Kayıtlar okunamadı. Veritabanı bağlantısını kontrol edin.")
     st.stop()
+
+# Kullanıcı adları ve ürün kodları (denetim kayıtlarını okunur göstermek için)
+try:
+    adlar = {int(r["kullaniciid"]): r["adsoyad"]
+             for r in tablo("SELECT KullaniciID, AdSoyad FROM Kullanici").to_dict("records")}
+    kodlar = {int(r["urunid"]): r["urunkodu"]
+              for r in tablo("SELECT UrunID, UrunKodu FROM Urun").to_dict("records")}
+except Exception as hata:
+    print("Ad/kod eşlemesi okunamadı:", hata)
+    adlar, kodlar = {}, {}
+
+den["kullanici_adi"] = den["kullanici"].map(lambda d: kullanici_adi(d, adlar))
 
 har["tarih"] = pd.to_datetime(har["tarih"])
 den["tarih"] = pd.to_datetime(den["tarih"])
@@ -115,7 +167,8 @@ with f2:
     urun = st.selectbox("Ürün", ["Tümü"] + sorted(har["urunkodu"].dropna().unique().tolist()))
 
 with f3:
-    tip = st.selectbox("Hareket tipi", ["Tümü"] + sorted(har["harekettipi"].dropna().unique().tolist()))
+    tip = st.selectbox("Hareket tipi", ["Tümü"] + sorted(har["harekettipi"].dropna().unique().tolist()),
+                       format_func=lambda t: TIP_ADI.get(t, t))
 
 bas, bit = (
     (aralik[0], aralik[-1])
@@ -135,21 +188,23 @@ if tip != "Tümü":
 # ---------- Tablolar için hazırlık ----------
 har_g = pd.DataFrame({
     "Tarih": har_f["tarih"].dt.strftime("%d.%m.%Y %H:%M"),
-    "UrunKodu": har_f["urunkodu"],
-    "HareketTipi": har_f["harekettipi"],
-    "Kaynak → Hedef": har_f["kaynak"].astype(str) + " → " + har_f["hedef"].astype(str),
+    "Ürün Kodu": har_f["urunkodu"],
+    "Hareket Tipi": har_f["harekettipi"].map(lambda t: TIP_ADI.get(t, t)),
+    "Kaynak → Hedef": har_f["kaynak"].map(lambda a: ALAN_ADI.get(a, a)) + " → "
+                      + har_f["hedef"].map(lambda a: ALAN_ADI.get(a, a)),
     "Miktar": har_f["miktar"],
-    "EmirID": har_f["emirid"].map(lambda x: f"#{int(x)}" if pd.notna(x) else "—"),
+    "Emir No": har_f["emirid"].map(lambda x: f"#{int(x)}" if pd.notna(x) else "—"),
     "Kullanıcı": har_f["kullanici"],
 })
 
 den_g = pd.DataFrame({
     "Tarih": den_f["tarih"].dt.strftime("%d.%m.%Y %H:%M"),
-    "Tablo": den_f["tabloadi"],
-    "İşlem": den_f["islem"],
-    "KayitID": den_f["kayitid"],
-    "EskiDeger": den_f["eskideger"],
-    "YeniDeger": den_f["yenideger"],
+    "Tablo": den_f["tabloadi"].map(lambda t: TABLO_ADI.get(t, t)),
+    "İşlem": den_f["islem"].map(lambda i: ISLEM_ADI.get(i, i)),
+    "Kayıt": [kayit_adi(t, k, kodlar) for t, k in zip(den_f["tabloadi"], den_f["kayitid"])],
+    "Eski Değer": den_f["eskideger"].map(deger_metni),
+    "Yeni Değer": den_f["yenideger"].map(deger_metni),
+    "Kullanıcı": den_f["kullanici_adi"],
 })
 
 with f4:
@@ -185,7 +240,7 @@ else:
     st.dataframe(har_g, use_container_width=True, hide_index=True, height=300)
 
 # ---------- Denetim günlüğü ----------
-st.markdown('<p class="bolum">Denetim günlüğü (trigger kayıtları)</p>', unsafe_allow_html=True)
+st.markdown('<p class="bolum">Denetim günlüğü</p>', unsafe_allow_html=True)
 
 if den_g.empty:
     st.info("Seçilen tarih aralığında denetim kaydı yok.")

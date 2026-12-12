@@ -1,5 +1,6 @@
 # pages/Alarmlar.py - Ekran 7: Kritik Stok Alarmlari (yalnizca Yonetici)
 import io
+import re
 
 import pandas as pd
 import streamlit as st
@@ -35,43 +36,59 @@ SORGU = """
     JOIN Urun u ON u.UrunID = a.UrunID
     ORDER BY a.AlarmID
 """
-KOLONLAR = {"alarmid": "AlarmID", "urunkodu": "UrunKodu", "mesaj": "Mesaj",
-            "alarmtarihi": "AlarmTarihi", "kapandi": "Kapandi"}
+KOLONLAR = {"alarmid": "Alarm No", "urunkodu": "Ürün Kodu", "mesaj": "Mesaj",
+            "alarmtarihi": "Tarih", "kapandi": "Kapandi"}
+
+
+def kisa_mesaj(mesaj: str, kod: str) -> str:
+    """Ürün adı ve kodu ayrı sütunda olduğu için mesajdan çıkarılır (ekranda kesilmesin)."""
+    kisa = re.sub(rf"^(\w+): .*?\({re.escape(kod)}\) ürünü için ", r"\1: ", str(mesaj))
+    kisa = re.sub(r"B2B stoğu yetersizdir\. İhtiyaç: (\d+), mevcut B2B: (\d+), önerilen ikmal: (\d+)\.",
+                  r"B2B yetersiz · İhtiyaç \1 · Mevcut B2B \2 · Önerilen \3", kisa)
+    kisa = re.sub(r"B2B stoğu sıfırdır\. İhtiyaç miktarı: (\d+)\.", r"B2B stoğu yok · İhtiyaç \1", kisa)
+    return kisa
 
 
 def alarmlari_kapat(idler: list[int]):
-    """Alarm silinmez; Kapandi = TRUE yapilir, kayit gecmiste kalir."""
+    """Alarm silinmez; kapalı olarak işaretlenir, kayıt geçmişte kalır."""
     try:
         with get_connection() as conn:
             conn.execute("UPDATE StokAlarm SET Kapandi = TRUE WHERE AlarmID = ANY(%s)", (idler,))
     except Exception as hata:
-        st.error("İşlem yapılamadı: " + str(hata).splitlines()[0])
+        print("Alarm kapatma hatası:", hata)
+        st.error("Alarmlar kapatılamadı. Lütfen tekrar deneyin.")
         return
     tablo.clear()
-    st.toast(f"{len(idler)} alarm kapatıldı.")
+    st.session_state["alarm_mesaj"] = f"{len(idler)} alarm kapatıldı."
     st.rerun()
 
 
 # ---------- Başlık ----------
-st.markdown('<p class="sayfa-baslik">Kritik Stok Alarmları</p>'
-            '<p class="sayfa-alt">Mezanin stoğu minimumun altında olduğu hâlde B2B yedek stoğu yetersiz kalan '
+st.title("Kritik Stok Alarmları", anchor=False)
+st.markdown('<p class="sayfa-alt">Mezanin stoğu minimumun altında olduğu hâlde B2B yedek stoğu yetersiz kalan '
             'ürünler. Aynı ürün için ikinci açık alarm oluşturulmaz.</p>', unsafe_allow_html=True)
+
+if st.session_state.get("alarm_mesaj"):
+    st.success(st.session_state.pop("alarm_mesaj"))
 
 try:
     df = tablo(SORGU).rename(columns=KOLONLAR)
 except Exception as hata:
-    st.error("Veritabanına bağlanılamadı veya StokAlarm okunamadı.")
-    st.caption(str(hata))
+    print("Alarmlar okunamadı:", hata)
+    st.error("Alarmlar okunamadı. Veritabanı bağlantısını kontrol edin.")
     st.stop()
+
+df["Tarih"] = pd.to_datetime(df["Tarih"]).dt.strftime("%d.%m.%Y %H:%M")
+df["Durum"] = df["Kapandi"].map(lambda k: "Kapandı" if k else "Açık")
 
 # ---------- Üst çubuk: toggle + Excel ----------
 sol, sag = st.columns([4, 1], vertical_alignment="center")
 with sol:
     kapalilar = st.toggle("Kapatılmış alarmları da göster", value=False)
 
-liste = df if kapalilar else df[~df["Kapandi"].astype(bool)]
-liste = liste.copy()
-liste["Durum"] = liste["Kapandi"].map(lambda k: "Kapandı" if k else "Açık")
+acik = df[~df["Kapandi"].astype(bool)].copy()
+kapali = df[df["Kapandi"].astype(bool)].copy()
+liste = df if kapalilar else acik
 
 with sag:
     cikti = io.BytesIO()
@@ -80,29 +97,57 @@ with sag:
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        use_container_width=True)
 
-if liste.empty:
+SUTUNLAR = {"Alarm No": st.column_config.NumberColumn(width="small"),
+            "Ürün Kodu": st.column_config.TextColumn(width="medium"),
+            "Mesaj": st.column_config.TextColumn(width="large"),
+            "Tarih": st.column_config.TextColumn(width="small")}
+
+# ---------- Açık alarmlar (yalnızca bunlar seçilebilir) ----------
+if acik.empty:
     st.success("Şu an açık alarm yok.")
-    st.stop()
+    secili = []
+else:
+    gorunum = acik[["Alarm No", "Ürün Kodu", "Mesaj", "Tarih"]].copy()
+    gorunum["Mesaj"] = [kisa_mesaj(m, k) for m, k in zip(gorunum["Mesaj"], gorunum["Ürün Kodu"])]
+    gorunum.insert(0, "Seç", False)
 
-# ---------- Tablo ----------
-gorunum = liste[["AlarmID", "UrunKodu", "Mesaj", "AlarmTarihi", "Durum"]].copy()
-gorunum["AlarmTarihi"] = pd.to_datetime(gorunum["AlarmTarihi"]).dt.strftime("%d.%m.%Y %H:%M")
-gorunum.insert(0, "Seç", False)
+    duzenlenen = st.data_editor(
+        gorunum, hide_index=True, use_container_width=True, key="alarm_tablo",
+        disabled=[c for c in gorunum.columns if c != "Seç"],
+        column_config={"Seç": st.column_config.CheckboxColumn("", width="small"), **SUTUNLAR},
+    )
+    secili = duzenlenen[duzenlenen["Seç"]]["Alarm No"].astype(int).tolist()
 
-duzenlenen = st.data_editor(
-    gorunum, hide_index=True, use_container_width=True, key="alarm_tablo",
-    disabled=[c for c in gorunum.columns if c != "Seç"],
-    column_config={"Seç": st.column_config.CheckboxColumn("", width="small")},
-)
+    # ---------- Kapat ----------
+    b1, b2 = st.columns([1.4, 4], vertical_alignment="center")
+    with b1:
+        if st.button(f"Seçili alarmları kapat ({len(secili)})", type="primary",
+                     disabled=not secili, use_container_width=True):
+            st.session_state["kapatilacak"] = secili
+    with b2:
+        st.markdown('<p class="not" style="padding-top:0">Kapatılan alarm silinmez; '
+                    '"Kapatılmış alarmları da göster" ile geçmişte görülebilir.</p>', unsafe_allow_html=True)
 
-secili = duzenlenen[(duzenlenen["Seç"]) & (duzenlenen["Durum"] == "Açık")]["AlarmID"].astype(int).tolist()
+    # Onay adımı: yanlışlıkla kapatmaya karşı
+    kapatilacak = st.session_state.get("kapatilacak")
+    if kapatilacak:
+        st.warning(f"{len(kapatilacak)} alarm kapatılsın mı? Ürünün stoğu hâlâ kritikse "
+                   "bir sonraki öneri üretiminde yeniden alarm açılır.")
+        e1, e2, _ = st.columns([1.2, 1.2, 3.6])
+        if e1.button("Evet, kapat", type="primary", use_container_width=True):
+            st.session_state.pop("kapatilacak", None)
+            st.session_state.pop("alarm_tablo", None)
+            alarmlari_kapat(kapatilacak)
+        if e2.button("Vazgeç", use_container_width=True):
+            st.session_state.pop("kapatilacak", None)
+            st.rerun()
 
-# ---------- Kapat ----------
-b1, b2 = st.columns([1.4, 4], vertical_alignment="center")
-with b1:
-    if st.button(f"Seçili alarmları kapat ({len(secili)})", type="primary",
-                 disabled=not secili, use_container_width=True):
-        alarmlari_kapat(secili)
-with b2:
-    st.markdown('<p class="not" style="padding-top:0">Kapatma, alarmı silmez; Kapandı = TRUE yapılır ve '
-                'kayıt geçmişte kalır.</p>', unsafe_allow_html=True)
+# ---------- Kapatılmış alarmlar (salt okunur) ----------
+if kapalilar:
+    st.subheader("Kapatılmış alarmlar", anchor=False)
+    if kapali.empty:
+        st.info("Kapatılmış alarm yok.")
+    else:
+        gecmis = kapali[["Alarm No", "Ürün Kodu", "Mesaj", "Tarih"]].copy()
+        gecmis["Mesaj"] = [kisa_mesaj(m, k) for m, k in zip(gecmis["Mesaj"], gecmis["Ürün Kodu"])]
+        st.dataframe(gecmis, hide_index=True, use_container_width=True, column_config=SUTUNLAR)

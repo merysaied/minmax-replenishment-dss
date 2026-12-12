@@ -1,2 +1,2 @@
-INSERT INTO Kullanici (AdSoyad, Email, SifreHash, Rol) VALUES ('Yonetici Kullanici', 'admin@martas.com.tr', 'pbkdf2_sha256$600000$d3f81582a4308f9f4b07a2d91a3e607a$38a3a1000c42eb76657ec34adc7a280e99841e998dd9146973b44f150157221f', 'Yonetici');
+INSERT INTO Kullanici (AdSoyad, Email, SifreHash, Rol) VALUES ('Yönetici Kullanıcı', 'admin@martas.com.tr', 'pbkdf2_sha256$600000$d3f81582a4308f9f4b07a2d91a3e607a$38a3a1000c42eb76657ec34adc7a280e99841e998dd9146973b44f150157221f', 'Yonetici');
 INSERT INTO Kullanici (AdSoyad, Email, SifreHash, Rol) VALUES ('Depo Personeli', 'depo@martas.com.tr', 'pbkdf2_sha256$600000$23f7a2caef0f7197e47623478faf1496$47644b9b0ff5b9784c6cd87847e15645c67af6e7a9821aed56a3fa09d9780053', 'DepoPersoneli');

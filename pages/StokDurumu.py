@@ -41,19 +41,19 @@ st.markdown(
 
 SORGU = """
     SELECT UrunKodu, UrunAdi, MezaninStok, B2BStok, GunlukSatisHizi,
-           MinimumStok, HedefStok, IkmalGerekliMi
+           AylikSatisHizi, MinimumStok, HedefStok, IkmalGerekliMi
     FROM vw_StokDurumu
     ORDER BY UrunKodu
 """
-KOLONLAR = ["UrunKodu", "UrunAdi", "Mezanin", "B2B", "Günlük hız",
-            "Min. stok", "Hedef stok", "İkmal?"]
+KOLONLAR = ["Ürün Kodu", "Ürün Adı", "Mezanin", "B2B", "Günlük hız",
+            "Aylık hız", "Min. stok", "Hedef stok", "İkmal?"]
 
 
 def veri_getir() -> pd.DataFrame:
     df = tablo(SORGU)
     df.columns = KOLONLAR
-    df["Günlük hız"] = df["Günlük hız"].astype(float)
-    df.insert(5, "Aylık hız", df["Günlük hız"] * 30)
+    # Aylık hız görünümden gelir; yuvarlanmış günlük hız × 30 kullanılmaz
+    df[["Günlük hız", "Aylık hız"]] = df[["Günlük hız", "Aylık hız"]].astype(float)
     return df
 
 
@@ -61,18 +61,24 @@ def ondalik(sayi: float) -> str:
     return f"{sayi:.2f}".replace(".", ",")
 
 
+try:
+    genel = tablo("SELECT MinGun, HedefGun, DonemGunSayisi FROM Parametre WHERE UrunID IS NULL")
+    min_gun, hedef_gun, donem = (int(x) for x in genel.iloc[0])
+except Exception:
+    min_gun, hedef_gun, donem = 10, 30, 30
+
 st.title("Stok Durumu")
 st.markdown(
-    '<p class="alt">Satış hızı son 30 günün satışlarından dinamik hesaplanır (bugün hariç). '
-    "MinimumStok = ⌈hız × MinGun⌉, HedefStok = ⌈hız × HedefGun⌉.</p>",
+    f'<p class="alt">Satış hızı, bugün hariç son {donem} günün satışlarından hesaplanır. '
+    "Mezanin stoğu minimum stoğun altına düşen ürünler için ikmal gerekir.</p>",
     unsafe_allow_html=True,
 )
 
 try:
     df = veri_getir()
 except Exception as hata:
-    st.error("Veritabanına bağlanılamadı veya vw_StokDurumu okunamadı.")
-    st.caption(str(hata))
+    print("Stok durumu okunamadı:", hata)
+    st.error("Stok bilgileri okunamadı. Veritabanı bağlantısını kontrol edin.")
     st.stop()
 if df.empty:
     st.info("Henüz stok verisi yok. Önce veri yükleyin.")
@@ -96,10 +102,10 @@ yalniz_gerekli = k2.toggle("Yalnızca ikmal gerekenler")
 
 liste = df[gerekli] if yalniz_gerekli else df
 if arama:
-    liste = liste[liste["UrunKodu"].str.contains(arama, case=False, regex=False, na=False)
-                  | liste["UrunAdi"].str.contains(arama, case=False, regex=False, na=False)]
+    liste = liste[liste["Ürün Kodu"].str.contains(arama, case=False, regex=False, na=False)
+                  | liste["Ürün Adı"].str.contains(arama, case=False, regex=False, na=False)]
 # ikmal gerekenler once
-liste = liste.sort_values(["İkmal?", "UrunKodu"], key=lambda s: s.replace({"Evet": "0", "Hayır": "1"}))
+liste = liste.sort_values(["İkmal?", "Ürün Kodu"], key=lambda s: s.replace({"Evet": "0", "Hayır": "1"}))
 
 dosya = BytesIO()
 liste.to_excel(dosya, index=False, sheet_name="Stok Durumu")
@@ -113,7 +119,7 @@ if liste.empty:
     st.stop()
 
 basliklar = "".join(
-    f'<th class="{"sol" if ad in ("UrunKodu", "UrunAdi") else ""}">{ad}</th>' for ad in df.columns
+    f'<th class="{"sol" if ad in ("Ürün Kodu", "Ürün Adı") else ""}">{ad}</th>' for ad in df.columns
 )
 satirlar = ""
 for kod, ad, mezanin, b2b, gunluk, aylik, minimum, hedef, ikmal in liste.itertuples(index=False, name=None):
@@ -129,7 +135,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.markdown(
-    '<p class="alt">Sıralama: ikmal gerekenler önce. Ürüne özel parametre yoksa genel parametre '
-    "(MinGun 10, HedefGun 30) kullanılır.</p>",
+    '<p class="alt">İkmal gerekenler üstte listelenir. Ürüne özel parametre yoksa genel varsayılan '
+    f"(minimum {min_gun} gün, hedef {hedef_gun} gün) kullanılır.</p>",
     unsafe_allow_html=True,
 )

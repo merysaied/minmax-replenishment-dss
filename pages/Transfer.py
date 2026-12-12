@@ -66,11 +66,12 @@ def transferi_tamamla(emir_id: int, urun_kodu: str, miktar: int):
         with get_connection() as conn:
             conn.execute("CALL sp_TransferYap(%s, %s)", (emir_id, kullanici["id"]))
     except Exception as hata:
+        print("Transfer hatası:", hata)
         ilk = str(hata).splitlines()[0]
         mesaj_ekle(
             "hata",
-            f"Emir #{emir_id} geri alındı (ROLLBACK): {ilk}. "
-            f"Stokta değişiklik yapılmadı; emir 'Onaylandi' olarak kalır."
+            f"Emir #{emir_id} aktarılamadı: {ilk} "
+            f"Stokta değişiklik yapılmadı; görev listede kalır."
         )
     else:
         mesaj_ekle(
@@ -84,9 +85,9 @@ def transferi_tamamla(emir_id: int, urun_kodu: str, miktar: int):
 
 
 # ---------- Başlık ----------
+st.title("Transfer Görevlerim", anchor=False)
 st.markdown(
-    '<p class="sayfa-baslik">Transfer Görevlerim</p>'
-    '<p class="sayfa-alt">Yalnızca Yönetici tarafından onaylanmış (Onaylandi) görevler listelenir. '
+    '<p class="sayfa-alt">Yalnızca yönetici tarafından onaylanmış görevler listelenir. '
     'Ürünü B2B alanından alıp Mezanine yerleştirdikten sonra işlemi tamamlayın.</p>',
     unsafe_allow_html=True
 )
@@ -99,8 +100,8 @@ for tur, metin in st.session_state.pop("tr_mesajlar", []):
 try:
     df = tablo(SORGU).rename(columns=KOLONLAR)
 except Exception as hata:
-    st.error("Veritabanına bağlanılamadı veya IkmalEmri okunamadı.")
-    st.caption(str(hata))
+    print("Transfer görevleri okunamadı:", hata)
+    st.error("Transfer görevleri okunamadı. Veritabanı bağlantısını kontrol edin.")
     st.stop()
 
 if df.empty:
@@ -135,15 +136,30 @@ else:
                     unsafe_allow_html=True
                 )
 
+            emir_no = int(r["Emir No"])
+            onay_bekliyor = st.session_state.get("onay_emir") == emir_no
+
             with sag:
-                if st.button("Transferi Tamamla", key=f"tr_{r['Emir No']}",
-                             type="primary", use_container_width=True):
-                    transferi_tamamla(
-                        int(r["Emir No"]), str(r["Ürün Kodu"]), int(r["Miktar"])
-                    )
+                if not onay_bekliyor and st.button("Transferi Tamamla", key=f"tr_{emir_no}",
+                                                   type="primary", use_container_width=True):
+                    st.session_state["onay_emir"] = emir_no
+                    st.rerun()
+
+            # Onay adımı: işlem geri alınamaz, yanlış göreve tıklamaya karşı
+            if onay_bekliyor:
+                st.warning(f"{r['Miktar']} adet {r['Ürün Kodu']} B2B alanından Mezanine "
+                           "yerleştirildi mi? Onaylarsanız stok güncellenir; bu işlem geri alınamaz.")
+                e1, e2, _ = st.columns([1.2, 1.2, 3.6])
+                if e1.button("Evet, tamamla", key=f"evet_{emir_no}", type="primary",
+                             use_container_width=True):
+                    st.session_state.pop("onay_emir", None)
+                    transferi_tamamla(emir_no, str(r["Ürün Kodu"]), int(r["Miktar"]))
+                if e2.button("Vazgeç", key=f"vazgec_{emir_no}", use_container_width=True):
+                    st.session_state.pop("onay_emir", None)
+                    st.rerun()
 
 st.markdown(
-    '<p class="not">"Transferi Tamamla", tek bir transaction içinde '
-    'CALL sp_TransferYap(EmirID, PersonelID) çalıştırır; hata olursa tüm adımlar geri alınır.</p>',
+    '<p class="not">Transfer sırasında bir hata olursa stokta hiçbir değişiklik yapılmaz '
+    've görev listede kalır.</p>',
     unsafe_allow_html=True
 )

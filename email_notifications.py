@@ -53,7 +53,7 @@ def eposta_gonder(alicilar, konu, mesaj):
     smtp_password = ayar_al("SMTP_PASSWORD")
 
     if not all([smtp_host, smtp_user, smtp_password]):
-        return False, "SMTP ayarları eksik."
+        return False, "E-posta ayarları eksik olduğu için bildirim gönderilmedi."
 
     mail = EmailMessage()
     mail["Subject"] = konu
@@ -69,8 +69,15 @@ def eposta_gonder(alicilar, konu, mesaj):
 
         return True, "E-posta başarıyla gönderildi."
 
+    except smtplib.SMTPAuthenticationError as hata:
+        print("SMTP giriş hatası:", hata)
+        return False, "E-posta gönderilemedi: mail hesabının giriş bilgileri kabul edilmedi."
+    except smtplib.SMTPServerDisconnected as hata:
+        print("SMTP bağlantı hatası:", hata)
+        return False, "E-posta gönderilemedi: mail sunucusu bağlantıyı kapattı (uygulama şifresini kontrol edin)."
     except Exception as hata:
-        return False, str(hata)
+        print("SMTP hatası:", hata)
+        return False, "E-posta gönderilemedi: mail sunucusuna bağlanılamadı."
 
 
 # =========================================================
